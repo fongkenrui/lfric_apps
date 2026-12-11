@@ -382,8 +382,9 @@ contains
     !---------------------------------------
     use atm_fields_bounds_mod, only: pdims
     use bl_option_mod, only: alpha_cd, l_noice_in_turb, l_use_surf_in_ri
+    use convection_config_mod, only: cv_scheme, cv_scheme_comorph
     use cv_run_mod, only: i_convection_vn, i_convection_vn_6a,                 &
-                          cldbase_opt_dp, cldbase_opt_md
+                          cldbase_opt_dp, cldbase_opt_md, l_diag_comorph
     use nlsizes_namelist_mod, only: bl_levels
     use planet_constants_mod, only: p_zero, kappa, planet_radius,              &
                                     lcrcp => lcrcp_bl, lsrcp => lsrcp_bl
@@ -1141,6 +1142,7 @@ contains
     ! Liquid temperature gradient and turbulent length-scale
     ! for bimodal cloud scheme
     if (scheme == scheme_bimodal .or.                                          &
+       ( cv_scheme == cv_scheme_comorph .or. l_diag_comorph )
          (scheme == scheme_pc2 .and.                                           &
           pc2_init_method == pc2_init_method_bimodal ) ) then
       if (bm_ez_opt == bm_ez_opt_entpar) then

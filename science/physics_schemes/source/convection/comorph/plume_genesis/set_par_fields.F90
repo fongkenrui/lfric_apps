@@ -111,7 +111,6 @@ character(len=name_length) :: field_name
 ! Loop counters
 integer :: ic, i_field, i_region
 
-
 do ic = 1, n_points
   ! Scale parcel radius by input amplification factor
   par_gen_par(ic,i_radius) = turb_len_k(ic) * par_radius_amp(ic)
@@ -193,16 +192,14 @@ if ( l_tracer .and. n_tracers > 0 ) then
   end if
 end if
 
-
 if ( i_check_bad_values_cmpr > i_check_bad_none ) then
   ! Check outputs for bad values (NaN, Inf etc).
-
   if ( l_down ) then
     call_string = "On output from set_par_fields; dndraft"
   else
     call_string = "On output from set_par_fields; updraft"
   end if
-
+  
   do i_field = i_wind_u, i_wind_w
     field_name = "par_gen_mean_" // trim(adjustl(field_names(i_field)))
     call check_bad_values_cmpr( cmpr_init, k, par_gen_mean(:,i_field),         &
