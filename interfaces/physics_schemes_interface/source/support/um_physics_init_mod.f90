@@ -1058,7 +1058,7 @@ contains
       l_diag_comorph = .true.
 
       fac_qsat     = 0.350_r_um
-      mparwtr      = 1.0000e-3_r_um
+      mparwtr      = mparwtr_in
       qlmin        = qlmin_in
 
       ! Leave i_convection_vn unset since many physics depend on this
@@ -1075,8 +1075,7 @@ contains
       iconv_congestus      = imdi
       iconv_deep           = imdi
       w_cape_limit         = rmdi
-      ! Double check the dependencies of this flag!
-      ! This should be fine to set
+
       l_reset_neg_delthvu  = .false.
 
       ! 6a conv options used in Comorph kernel
@@ -1089,38 +1088,117 @@ contains
       ! ukca_init_mod calls photol_setup that has l_3d_cca as an argument
       ! Module variable is not imported from cv_run_mod.
       l_3d_cca    = .true.
+      ! New vn3.3 settings
+      l_conv_prog_dtheta  = l_conv_prog_dtheta_in
+      l_conv_prog_dq      = l_conv_prog_dq_in
+      tau_conv_prog_dtheta = 2700.0_r_um
+      tau_conv_prog_dq    =  2700.0_r_um
 
       ! main Comorph options
-      ass_min_radius = 500.0_r_um
-      autoc_opt = 2
-      cf_conv_fac = 2.0_r_um
-      coef_auto = 0.025_r_um
-      col_eff_coef = 1.0_r_um
-      core_ent_fac = 1.0_r_um
-      drag_coef_cond = 0.5_r_um
-      drag_coef_par = 0.5_r_um
-      dx_ref = dx_ref_in
-      ent_coef = 0.2_r_um
-      hetnuc_temp = 263.0_r_um
-      l_core_ent_cmr = .true.
-      l_resdep_precipramp = resdep_precipramp
-      n_dndraft_types = 1
-      overlap_power = 0.5_r_um
-      par_gen_core_fac = 3.0_r_um
-      par_gen_mass_fac = par_gen_mass_fac_in
-      par_gen_pert_fac = 0.333_r_um
-      par_gen_rhpert = par_gen_rhpert_in
-      par_radius_evol_method = 3
-      par_radius_init_method = 4
-      par_radius_knob = 0.45_r_um
-      par_radius_knob_max = 2.0_r_um
-      par_radius_ppn_max = par_radius_ppn_max_in
-      r_fac_tdep_n = 8.18_r_um
-      rain_area_min = 0.05_r_um
-      rho_rim = 600.0_r_um
-      vent_factor = 0.25_r_um
-      wind_w_buoy_fac = 1.0_r_um
-      wind_w_fac = 1.0_r_um
+      ! Deprecated; these are namelist options and no longer hardcoded
+      !ass_min_radius = 500.0_r_um
+      !autoc_opt = 2
+      !cf_conv_fac = 2.0_r_um
+      !coef_auto = 0.025_r_um
+      !col_eff_coef = 1.0_r_um
+      !core_ent_fac = 1.0_r_um
+      !drag_coef_cond = 0.5_r_um
+      !drag_coef_par = 0.5_r_um
+      !dx_ref = dx_ref_in
+      !ent_coef = 0.2_r_um
+      !hetnuc_temp = 263.0_r_um
+      !l_core_ent_cmr = .true.
+      !l_resdep_precipramp = resdep_precipramp
+      !n_dndraft_types = 1
+      !overlap_power = 0.5_r_um
+      !par_gen_core_fac = 3.0_r_um
+      !par_gen_mass_fac = par_gen_mass_fac_in
+      !par_gen_pert_fac = 0.333_r_um
+      !par_gen_rhpert = par_gen_rhpert_in
+      !par_radius_evol_method = 3
+      !par_radius_init_method = 4
+      !par_radius_knob = 0.45_r_um
+      !par_radius_knob_max = 2.0_r_um
+      !par_radius_ppn_max = par_radius_ppn_max_in
+      ! This is not defined in vn3.3
+      !r_fac_tdep_n = 8.18_r_um
+      !rain_area_min = 0.05_r_um
+      !rho_rim = 600.0_r_um
+      !vent_factor = 0.25_r_um
+      !wind_w_buoy_fac = 1.0_r_um
+      !wind_w_fac = 1.0_r_um
+
+      ! CoMorph namelist settings...
+      ! Top-level settings:
+      n_dndraft_types        = n_dndraft_types_in
+      cf_conv_fac            = real( cf_conv_fac_in,            r_um )
+      wind_w_buoy_fac        = real( wind_w_buoy_fac_in,        r_um )
+      overlap_power          = real( overlap_power_in,          r_um )
+      rain_area_min          = real( rain_area_min_in,          r_um )
+      ! Conv triggering and parcel initialisation
+      par_gen_mass_fac       = real( par_gen_mass_fac_in,       r_um )
+      par_gen_pert_fac       = real( par_gen_pert_fac_in,       r_um )
+      par_gen_core_fac       = real( par_gen_core_fac_in,       r_um )
+      par_gen_rhpert         = real( par_gen_rhpert_in,         r_um )
+      select case ( par_radius_init_method_in )
+        case ( par_radius_init_method_constant )
+          par_radius_init_method = no_dependence
+        case ( par_radius_init_method_linear_p )
+          par_radius_init_method = rain_dependence
+        case ( par_radius_init_method_linear_prq )
+          par_radius_init_method = qfacrain_dependence
+        case ( par_radius_init_method_linear_prq_w )
+          par_radius_init_method = w_dependence
+        case ( par_radius_init_method_linear_p_q )
+          par_radius_init_method = linear_qfacrain_dep
+      end select
+      par_radius_knob        = real( par_radius_knob_in,        r_um )
+      par_radius_knob_max    = real( par_radius_knob_max_in,    r_um )
+      par_radius_ppn_max     = real( par_radius_ppn_max_in,     r_um )
+      l_resdep_precipramp    = resdep_precipramp_in
+      dx_ref                 = real( dx_ref_in,                 r_um )
+      ass_min_radius         = real( ass_min_radius_in,         r_um )
+      min_radius_fac         = real( min_radius_fac_in,         r_um )
+      turb_len_fac           = real( turb_len_fac_in,           r_um )
+      ! Plume model
+      ent_coef               = real( ent_coef_in,               r_um )
+      l_core_ent_cmr         = core_ent_cmr_in
+      core_ent_fac           = real( core_ent_fac_in,           r_um )
+      min_cmr                = real( min_cmr_in,                r_um )
+      max_cmr                = real( max_cmr_in,                r_um )
+      drag_coef_par          = real( drag_coef_par_in,          r_um )
+      select case ( par_radius_evol_method_in )
+        case ( par_radius_evol_method_constant )
+          par_radius_evol_method = par_radius_evol_const
+        case ( par_radius_evol_method_volume )
+          par_radius_evol_method = par_radius_evol_volume
+        case ( par_radius_evol_method_no_decrease )
+          par_radius_evol_method = par_radius_evol_no_decrease
+        case ( par_radius_evol_method_no_detrain )
+          par_radius_evol_method = par_radius_evol_no_detrain
+      end select
+      ! In-plume microphysics
+      select case ( autoc_opt_in )
+        case ( autoc_opt_linear )
+          autoc_opt = autoc_linear
+        case (autoc_opt_quadratic )
+          autoc_opt = autoc_quadratic
+      end select
+      coef_auto              = real( coef_auto_in,              r_um )
+      hetnuc_temp            = real( hetnuc_temp_in,            r_um )
+      cf_area_coef           = real( cf_area_coef_in,           r_um )
+      wind_w_fac             = real( wind_w_fac_in,             r_um )
+      col_eff_coef           = real( col_eff_coef_in,           r_um )
+      drag_coef_cond         = real( drag_coef_cond_in,         r_um )
+      vent_factor            = real( vent_factor_in,            r_um )
+      rho_rim                = real( rho_rim_in,                r_um )
+      nconc_cl               = real( nconc_cl_in,               r_um )
+      nconc_rain             = real( nconc_rain_in,             r_um )
+      nconc_cf               = real( nconc_cf_in,               r_um )
+      nconc_snow             = real( nconc_snow_in,             r_um )
+      nconc_graup            = real( nconc_graup_in,            r_um )
+      tdep_n_cl              = real( tdep_n_cl_in,              r_um )
+      tdep_n_cf              = real( tdep_n_cf_in,              r_um )
 
       ! No point checking
       ! call check_run_comorph()
