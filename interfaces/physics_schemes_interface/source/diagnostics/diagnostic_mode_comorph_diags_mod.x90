@@ -523,7 +523,7 @@ contains
 
     integer(tik)  :: id
 
-    type(field_type) :: tmp_ppn_diag, ls_ppn_frac
+    type(field_type) :: tmp_ppn_diag !, ls_ppn_frac
 
     !if ( LPROF ) call start_timing( id, 'diags.comorph' )
 
@@ -546,6 +546,18 @@ contains
     call conv_rain_3d_coarse%write_field('convection__conv_rain_3d_coarse')
     call conv_snow_3d_coarse%write_field('convection__conv_snow_3d_coarse')
     call cca_2d_coarse%write_field('convection__cca_2d_coarse')
+    call conv_ppn_frac_coarse%write_field('convection__conv_ppn_frac_coarse')
+
+    ! Convective rain diagnostics
+    call conv_ppn_frac%copy_field_properties(tmp_ppn_diag)
+    ! Convective rain is conv_ppn_frac * ls_X
+    call invoke(X_times_Y(tmp_ppn_diag, conv_ppn_frac_coarse, ls_rain))
+    call tmp_ppn_diag%write_field('convection__conv_rain_coarse')
+    call invoke(X_times_Y(tmp_ppn_diag, conv_ppn_frac, ls_snow))
+    call tmp_ppn_diag%write_field('convection__conv_snow_coarse')
+    ! For diagnostic-only config, ls_rain/ls_snow should be unmodified
+    ! Option; always write ls_rain/ls_snow diagnostics when diag-comorph is
+    ! on, and control what gets written here based on config flags?
 
     call bl_type_ind_coarse%write_field('turbulence__bl_type_ind_coarse')
     
