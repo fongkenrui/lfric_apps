@@ -254,7 +254,7 @@ contains
 
 #ifdef UM_PHYSICS
 
-    if ( cv_scheme == cv_scheme_comorph ) then
+    if ( cv_scheme == cv_scheme_comorph .or. diagnostic_mode_conv ) then
       ! Initialise convective cloud fields to zero (both comorph and implicit
       ! BL forced_cu code may update them only at some grid-points).
       ! This is needed if using comorph or forced_cu==forced_cu_cca (at present
@@ -339,7 +339,9 @@ contains
     ! diagnostic call does not mutate the actual model fields and only passes
     ! copies of it to the kernel.
     if (diagnostic_mode_conv .and. outer == outer_iterations) then
-      call diagnostic_mode_comorph_alg(mr, mr_n, rho, exner, theta, derived_fields,&
+      call diagnostic_mode_comorph_alg(config,                            &
+                         du_conv_w2, theta_latest, u_latest,              &
+                         mr, mr_n, rho, exner, theta, derived_fields,     &
                          turbulence_fields, convection_fields,            &
                          cloud_fields, surface_fields, chemistry_fields,  &
                          aerosol_fields, microphysics_fields, outer)
