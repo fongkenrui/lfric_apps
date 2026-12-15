@@ -19,8 +19,7 @@ module diagnostic_mode_comorph_diags_mod
        imr_s
   use fs_continuity_mod,           only: W3, Wtheta
   use extrusion_mod,               only: TWOD
-  use io_config_mod,       only: subroutine_timers
-  use timer_mod,           only: timer
+  use timing_mod,          only: start_timing, stop_timing, tik, LPROF
   use function_space_collection_mod, only: function_space_collection
   use function_space_mod,            only: function_space_type
   use initialise_diagnostics_mod,     only : init_diag &
@@ -400,7 +399,9 @@ contains
                                          detrain_down_coarse,            &
                                          massflux_up_half_coarse
 
-    if ( subroutine_timers ) call timer("diagnostic_mode_comorph_diags")
+    integer(tik)  :: id
+
+    !if ( LPROF ) call start_timing( id, 'diags.diag_comorph' )
 
     ! Instead of initialising with init_diag from metadata, here the fields are
     ! hardcoded, to avoid having to modify the metadata parser. This isn't a good
@@ -433,7 +434,7 @@ contains
     call invoke( setval_c(detrain_up_coarse, 0.0_r_def) )
     call invoke( setval_c(detrain_down_coarse, 0.0_r_def) )
 
-    if ( subroutine_timers ) call timer("diagnostic_mode_comorph_diags")
+    !if ( LPROF ) call stop_timing( id, 'diags.diag_comorph' )
 
   end subroutine initialise_diags_for_diagnostic_mode_comorph
 
@@ -520,7 +521,12 @@ contains
                                       detrain_down_coarse,            &
                                       massflux_up_half_coarse
 
-    if ( subroutine_timers ) call timer("diagnostic_mode_comorph_diags")
+    integer(tik)  :: id
+
+    type(field_type) :: tmp_ppn_diag, ls_ppn_frac
+
+    !if ( LPROF ) call start_timing( id, 'diags.comorph' )
+
     ! Write the fields here
     call cca_coarse%write_field('convection__cca_coarse')
     call dt_conv_coarse%write_field('convection__dt_conv_coarse')
@@ -559,7 +565,8 @@ contains
     call detrain_up_coarse%write_field('convection__detrain_up_coarse')
     call detrain_down_coarse%write_field('convection__detrain_down_coarse')
     call massflux_up_half_coarse%write_field('convection__massflux_up_half_coarse')
-    if ( subroutine_timers ) call timer("diagnostic_mode_comorph_diags")
+    
+    !if ( LPROF ) call stop_timing( id, 'diags.comorph' )
 
   end subroutine output_diags_for_diagnostic_mode_comorph 
   
