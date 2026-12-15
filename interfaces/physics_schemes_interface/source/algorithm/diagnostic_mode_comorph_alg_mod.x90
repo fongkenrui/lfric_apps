@@ -7,6 +7,7 @@
 
 module diagnostic_mode_comorph_alg_mod
 
+  use config_mod,           only: config_type
   use constants_mod,        only: i_def, r_def
   use field_mod,            only: field_type
   use integer_field_mod,    only: integer_field_type
@@ -18,8 +19,9 @@ module diagnostic_mode_comorph_alg_mod
   use sci_geometric_constants_mod, only: get_height_fv, get_delta_at_wtheta
   use fs_continuity_mod,           only: W3, Wtheta
 
-  use io_config_mod,        only: subroutine_timers
-  use timer_mod,            only: timer
+  use timing_mod,           only: start_timing, stop_timing, tik, LPROF
+  !use io_config_mod,        only: subroutine_timers
+  !use timer_mod,            only: timer
   ! xios output
   use io_config_mod,        only: write_diag, use_xios_io
   use log_mod,              only: log_event, log_scratch_space, &
@@ -27,6 +29,8 @@ module diagnostic_mode_comorph_alg_mod
   use mesh_mod,             only: mesh_type
   use mesh_collection_mod,  only: mesh_collection
   use um_sizes_init_mod,    only: um_sizes_init
+  !use map_fd_to_prognostics_alg_mod, only: set_wind
+  use physics_mappings_alg_mod, only: map_physics_winds
 
   ! Logging
   use print_field_stats_alg_mod, only: print_field_stats_alg
@@ -53,7 +57,9 @@ contains
   !>@param[in]     aerosol_fields      Fields for aerosol scheme
   !>@param[in]     microphysics_fields Fields for microphysics scheme
   !>@param[in]     outer             Outer loop counter
-  subroutine diagnostic_mode_comorph_alg(mr, mr_n, rho, exner, theta, derived_fields,&
+  subroutine diagnostic_mode_comorph_alg(config,                          &
+                         du_conv_w2, theta_latest, u_latest,              &
+                         mr, mr_n, rho, exner, theta, derived_fields,     &
                          turbulence_fields, convection_fields,            &
                          cloud_fields, surface_fields, chemistry_fields,  &
                          aerosol_fields, microphysics_fields, outer)
@@ -67,13 +73,16 @@ contains
     use intermesh_mappings_alg_mod, &
                               only: map_scalar_field,  &
                                     map_rho_intermesh, &
-                                    map_mr_bundle_intermesh
+                                    map_mr_bundle_intermesh, &
+                                    map_w2_intermesh
     use physics_mappings_alg_mod,  only: map_physics_scalars
 
     implicit none
 
-    type( field_type ), intent( in )        :: mr(nummr)
-    type( field_type ), intent( in )        :: mr_n(nummr)
+    type( config_type ), intent(in) :: config
+
+    type( field_type ), intent( in )        :: mr(nummr), du_conv_w2
+    type( field_type ), intent( in )        :: mr_n(nummr), theta_latest, u_latest
     type( field_type ), intent( in )        :: rho, exner, theta
 
     type( field_collection_type ), intent(in) :: derived_fields
@@ -88,189 +97,196 @@ contains
     integer(kind=i_def), intent(in)         :: outer
 
     ! Temporary fields unpacked fields from collections
-    type( field_type ), pointer :: exner_in_wth => null()
-    type( field_type ), pointer :: delta => null()
-    type( field_type ), pointer :: rho_in_wth => null()
-    type( field_type ), pointer :: wetrho_in_wth => null()
-    type( field_type ), pointer :: wetrho_in_w3 => null()
-    type( field_type ), pointer :: u_in_w3 => null()
-    type( field_type ), pointer :: v_in_w3 => null()
-    type( field_type ), pointer :: w_in_wth => null()
-    type( field_type ), pointer :: theta_star => null()
-    type( field_type ), pointer :: u_in_w3_star => null()
-    type( field_type ), pointer :: v_in_w3_star => null()
+    type( field_type ), pointer :: exner_in_wth 
+    type( field_type ), pointer :: delta 
+    type( field_type ), pointer :: rho_in_wth 
+    type( field_type ), pointer :: wetrho_in_wth 
+    type( field_type ), pointer :: wetrho_in_w3 
+    type( field_type ), pointer :: u_in_w3 
+    type( field_type ), pointer :: v_in_w3 
+    type( field_type ), pointer :: w_in_wth 
+    !type( field_type ), pointer :: theta_star 
+    !type( field_type ), pointer :: u_in_w3_star 
+    !type( field_type ), pointer :: v_in_w3_star 
 
-    type( field_type ), pointer :: zh => null()
-    type( field_type ), pointer :: zh_nonloc => null()
-    type( field_type ), pointer :: zhsc => null()
-    type( field_type ), pointer :: inv_depth => null()
-    type( integer_field_type ), pointer :: bl_type_ind => null()
-    type( field_type ), pointer :: tke_bl => null()
-    type( field_type ), pointer :: wvar => null()
-    type( field_type ), pointer :: rhokm_bl => null()
-    type( field_type ), pointer :: mix_len_bm => null()
-    type( field_type ), pointer :: moist_flux => null()
-    type( field_type ), pointer :: heat_flux => null()
-    type( field_type ), pointer :: taux => null()
-    type( field_type ), pointer :: tauy => null()
+    type( field_type ), pointer :: zh 
+    type( field_type ), pointer :: zh_nonloc 
+    type( field_type ), pointer :: zhsc 
+    type( field_type ), pointer :: inv_depth 
+    type( integer_field_type ), pointer :: bl_type_ind 
+    type( field_type ), pointer :: tke_bl 
+    type( field_type ), pointer :: wvar 
+    type( field_type ), pointer :: rhokm_bl 
+    type( field_type ), pointer :: mix_len_bm 
+    type( field_type ), pointer :: moist_flux 
+    type( field_type ), pointer :: heat_flux 
+    type( field_type ), pointer :: taux 
+    type( field_type ), pointer :: tauy 
 
-    type( field_type ), pointer :: surf_interp => null()
-    type( field_type ), pointer :: ustar => null()
+    type( field_type ), pointer :: surf_interp 
+    type( field_type ), pointer :: ustar 
 
-    type( field_type ), pointer :: conv_rain => null()
-    type( field_type ), pointer :: conv_rain_3d => null()
-    type( field_type ), pointer :: conv_snow => null()
-    type( field_type ), pointer :: conv_snow_3d => null()
-    type( field_type ), pointer :: cca_2d => null()
-    type( field_type ), pointer :: cv_base => null()
-    type( field_type ), pointer :: cv_top => null()
-    type( field_type ), pointer :: cca => null()
-    type( field_type ), pointer :: ccw => null()
-    type( field_type ), pointer :: dt_conv => null()
-    type( field_type ), pointer :: dmv_conv => null()
-    type( field_type ), pointer :: dmcl_conv => null()
-    type( field_type ), pointer :: dms_conv => null()
-    type( field_type ), pointer :: dcfl_conv => null()
-    type( field_type ), pointer :: dcff_conv => null()
-    type( field_type ), pointer :: dbcf_conv => null()
-    type( field_type ), pointer :: du_conv => null()
-    type( field_type ), pointer :: dv_conv => null()
-    type( field_type ), pointer :: conv_prog_dtheta => null()
-    type( field_type ), pointer :: conv_prog_dmv => null()
-    type( field_type ), pointer :: dd_mf_cb => null()
-    type( field_type ), pointer :: massflux_up => null()
-    type( field_type ), pointer :: massflux_down => null()
-    type( field_type ), pointer :: cape_diluted => null()
-    type( field_type ), pointer :: pressure_inc_env => null()
+    type( field_type ), pointer :: conv_rain 
+    type( field_type ), pointer :: conv_rain_3d 
+    type( field_type ), pointer :: conv_snow 
+    type( field_type ), pointer :: conv_snow_3d 
+    type( field_type ), pointer :: cca_2d 
+    type( field_type ), pointer :: cv_base 
+    type( field_type ), pointer :: cv_top 
+    type( field_type ), pointer :: cca 
+    type( field_type ), pointer :: ccw 
+    type( field_type ), pointer :: dt_conv 
+    type( field_type ), pointer :: dmv_conv 
+    type( field_type ), pointer :: dmcl_conv 
+    type( field_type ), pointer :: dms_conv 
+    type( field_type ), pointer :: dcfl_conv 
+    type( field_type ), pointer :: dcff_conv 
+    type( field_type ), pointer :: dbcf_conv 
+    type( field_type ), pointer :: du_conv 
+    type( field_type ), pointer :: dv_conv 
+    type( field_type ), pointer :: conv_prog_dtheta 
+    type( field_type ), pointer :: conv_prog_dmv 
+    type( field_type ), pointer :: dd_mf_cb 
+    type( field_type ), pointer :: massflux_up 
+    type( field_type ), pointer :: massflux_down 
+    type( field_type ), pointer :: cape_diluted 
+    type( field_type ), pointer :: pressure_inc_env 
+    type( field_type ), pointer :: conv_ppn_frac
 
-    type( field_type ), pointer :: cf_fro => null()
-    type( field_type ), pointer :: cf_liq => null()
-    type( field_type ), pointer :: cf_bulk => null()
-    type( field_type ), pointer :: cf_liq_n => null()
-    type( field_type ), pointer :: cf_fro_n => null()
-    type( field_type ), pointer :: cf_bulk_n => null()
+    type( field_type ), pointer :: cf_fro
+    type( field_type ), pointer :: cf_liq
+    type( field_type ), pointer :: cf_bulk
+    type( field_type ), pointer :: cf_liq_n
+    type( field_type ), pointer :: cf_fro_n
+    type( field_type ), pointer :: cf_bulk_n
 
-    type( field_type ), pointer :: o3p => null()
-    type( field_type ), pointer :: o1d => null()
-    type( field_type ), pointer :: o3 => null()
-    type( field_type ), pointer :: n => null()
-    type( field_type ), pointer :: no => null()
-    type( field_type ), pointer :: no3 => null()
-    type( field_type ), pointer :: lumped_n => null()
-    type( field_type ), pointer :: n2o5 => null()
-    type( field_type ), pointer :: ho2no2 => null()
-    type( field_type ), pointer :: hono2 => null()
-    type( field_type ), pointer :: h2o2 => null()
-    type( field_type ), pointer :: ch4 => null()
-    type( field_type ), pointer :: co => null()
-    type( field_type ), pointer :: hcho => null()
-    type( field_type ), pointer :: meoo => null()
-    type( field_type ), pointer :: meooh => null()
-    type( field_type ), pointer :: h => null()
-    type( field_type ), pointer :: oh => null()
-    type( field_type ), pointer :: ho2 => null()
-    type( field_type ), pointer :: cl => null()
-    type( field_type ), pointer :: cl2o2 => null()
-    type( field_type ), pointer :: clo => null()
-    type( field_type ), pointer :: oclo => null()
-    type( field_type ), pointer :: br => null()
-    type( field_type ), pointer :: lumped_br => null()
-    type( field_type ), pointer :: brcl => null()
-    type( field_type ), pointer :: brono2 => null()
-    type( field_type ), pointer :: n2o => null()
-    type( field_type ), pointer :: lumped_cl => null()
-    type( field_type ), pointer :: hocl => null()
-    type( field_type ), pointer :: hbr => null()
-    type( field_type ), pointer :: hobr => null()
-    type( field_type ), pointer :: clono2 => null()
-    type( field_type ), pointer :: cfcl3 => null()
-    type( field_type ), pointer :: cf2cl2 => null()
-    type( field_type ), pointer :: mebr => null()
-    type( field_type ), pointer :: hono => null()
-    type( field_type ), pointer :: c2h6 => null()
-    type( field_type ), pointer :: etoo => null()
-    type( field_type ), pointer :: etooh => null()
-    type( field_type ), pointer :: mecho => null()
-    type( field_type ), pointer :: meco3 => null()
-    type( field_type ), pointer :: pan => null()
-    type( field_type ), pointer :: c3h8 => null()
-    type( field_type ), pointer :: n_proo => null()
-    type( field_type ), pointer :: i_proo => null()
-    type( field_type ), pointer :: n_prooh => null()
-    type( field_type ), pointer :: i_prooh => null()
-    type( field_type ), pointer :: etcho => null()
-    type( field_type ), pointer :: etco3 => null()
-    type( field_type ), pointer :: me2co => null()
-    type( field_type ), pointer :: mecoch2oo => null()
-    type( field_type ), pointer :: mecoch2ooh => null()
-    type( field_type ), pointer :: ppan => null()
-    type( field_type ), pointer :: meono2 => null()
-    type( field_type ), pointer :: c5h8 => null()
-    type( field_type ), pointer :: iso2 => null()
-    type( field_type ), pointer :: isooh => null()
-    type( field_type ), pointer :: ison => null()
-    type( field_type ), pointer :: macr => null()
-    type( field_type ), pointer :: macro2 => null()
-    type( field_type ), pointer :: macrooh => null()
-    type( field_type ), pointer :: mpan => null()
-    type( field_type ), pointer :: hacet => null()
-    type( field_type ), pointer :: mgly => null()
-    type( field_type ), pointer :: nald => null()
-    type( field_type ), pointer :: hcooh => null()
-    type( field_type ), pointer :: meco3h => null()
-    type( field_type ), pointer :: meco2h => null()
-    type( field_type ), pointer :: h2 => null()
-    type( field_type ), pointer :: meoh => null()
-    type( field_type ), pointer :: msa => null()
-    type( field_type ), pointer :: nh3 => null()
-    type( field_type ), pointer :: cs2 => null()
-    type( field_type ), pointer :: csul => null()
-    type( field_type ), pointer :: h2s => null()
-    type( field_type ), pointer :: so3 => null()
-    type( field_type ), pointer :: passive_o3 => null()
-    type( field_type ), pointer :: age_of_air => null()
+    type( field_type ), pointer :: o3p
+    type( field_type ), pointer :: o1d
+    type( field_type ), pointer :: o3
+    type( field_type ), pointer :: n
+    type( field_type ), pointer :: no
+    type( field_type ), pointer :: no3
+    type( field_type ), pointer :: lumped_n
+    type( field_type ), pointer :: n2o5
+    type( field_type ), pointer :: ho2no2
+    type( field_type ), pointer :: hono2
+    type( field_type ), pointer :: h2o2
+    type( field_type ), pointer :: ch4
+    type( field_type ), pointer :: co
+    type( field_type ), pointer :: hcho
+    type( field_type ), pointer :: meoo
+    type( field_type ), pointer :: meooh
+    type( field_type ), pointer :: h
+    type( field_type ), pointer :: oh
+    type( field_type ), pointer :: ho2
+    type( field_type ), pointer :: cl
+    type( field_type ), pointer :: cl2o2
+    type( field_type ), pointer :: clo
+    type( field_type ), pointer :: oclo
+    type( field_type ), pointer :: br
+    type( field_type ), pointer :: lumped_br
+    type( field_type ), pointer :: brcl
+    type( field_type ), pointer :: brono2
+    type( field_type ), pointer :: n2o
+    type( field_type ), pointer :: lumped_cl
+    type( field_type ), pointer :: hocl
+    type( field_type ), pointer :: hbr
+    type( field_type ), pointer :: hobr
+    type( field_type ), pointer :: clono2
+    type( field_type ), pointer :: cfcl3
+    type( field_type ), pointer :: cf2cl2
+    type( field_type ), pointer :: mebr
+    type( field_type ), pointer :: hono
+    type( field_type ), pointer :: c2h6
+    type( field_type ), pointer :: etoo
+    type( field_type ), pointer :: etooh
+    type( field_type ), pointer :: mecho
+    type( field_type ), pointer :: meco3
+    type( field_type ), pointer :: pan
+    type( field_type ), pointer :: c3h8
+    type( field_type ), pointer :: n_proo
+    type( field_type ), pointer :: i_proo
+    type( field_type ), pointer :: n_prooh
+    type( field_type ), pointer :: i_prooh
+    type( field_type ), pointer :: etcho
+    type( field_type ), pointer :: etco3
+    type( field_type ), pointer :: me2co
+    type( field_type ), pointer :: mecoch2oo
+    type( field_type ), pointer :: mecoch2ooh
+    type( field_type ), pointer :: ppan
+    type( field_type ), pointer :: meono2
+    type( field_type ), pointer :: c5h8
+    type( field_type ), pointer :: iso2
+    type( field_type ), pointer :: isooh
+    type( field_type ), pointer :: ison
+    type( field_type ), pointer :: macr
+    type( field_type ), pointer :: macro2
+    type( field_type ), pointer :: macrooh
+    type( field_type ), pointer :: mpan
+    type( field_type ), pointer :: hacet
+    type( field_type ), pointer :: mgly
+    type( field_type ), pointer :: nald
+    type( field_type ), pointer :: hcooh
+    type( field_type ), pointer :: meco3h
+    type( field_type ), pointer :: meco2h
+    type( field_type ), pointer :: h2
+    type( field_type ), pointer :: meoh
+    type( field_type ), pointer :: msa
+    type( field_type ), pointer :: nh3
+    type( field_type ), pointer :: cs2
+    type( field_type ), pointer :: csul
+    type( field_type ), pointer :: h2s
+    type( field_type ), pointer :: so3
+    type( field_type ), pointer :: passive_o3
+    type( field_type ), pointer :: age_of_air
 
-    type( field_type ), pointer :: dms => null()
-    type( field_type ), pointer :: so2 => null()
-    type( field_type ), pointer :: h2so4 => null()
-    type( field_type ), pointer :: dmso => null()
-    type( field_type ), pointer :: monoterpene => null()
-    type( field_type ), pointer :: secondary_organic => null()
+    type( field_type ), pointer :: dms
+    type( field_type ), pointer :: so2
+    type( field_type ), pointer :: h2so4
+    type( field_type ), pointer :: dmso
+    type( field_type ), pointer :: monoterpene
+    type( field_type ), pointer :: secondary_organic
 
-    type( field_type ), pointer :: n_nuc_sol => null()
-    type( field_type ), pointer :: nuc_sol_su => null()
-    type( field_type ), pointer :: nuc_sol_om => null()
-    type( field_type ), pointer :: n_ait_sol => null()
-    type( field_type ), pointer :: ait_sol_su => null()
-    type( field_type ), pointer :: ait_sol_bc => null()
-    type( field_type ), pointer :: ait_sol_om => null()
-    type( field_type ), pointer :: n_acc_sol => null()
-    type( field_type ), pointer :: acc_sol_su => null()
-    type( field_type ), pointer :: acc_sol_bc => null()
-    type( field_type ), pointer :: acc_sol_om => null()
-    type( field_type ), pointer :: acc_sol_ss => null()
-    type( field_type ), pointer :: n_cor_sol => null()
-    type( field_type ), pointer :: cor_sol_su => null()
-    type( field_type ), pointer :: cor_sol_bc => null()
-    type( field_type ), pointer :: cor_sol_om => null()
-    type( field_type ), pointer :: cor_sol_ss => null()
-    type( field_type ), pointer :: n_ait_ins => null()
-    type( field_type ), pointer :: ait_ins_bc => null()
-    type( field_type ), pointer :: ait_ins_om => null()
-    type( field_type ), pointer :: n_acc_ins => null()
-    type( field_type ), pointer :: acc_ins_du => null()
-    type( field_type ), pointer :: n_cor_ins => null()
-    type( field_type ), pointer :: cor_ins_du => null()
+    type( field_type ), pointer :: n_nuc_sol
+    type( field_type ), pointer :: nuc_sol_su
+    type( field_type ), pointer :: nuc_sol_om
+    type( field_type ), pointer :: n_ait_sol
+    type( field_type ), pointer :: ait_sol_su
+    type( field_type ), pointer :: ait_sol_bc
+    type( field_type ), pointer :: ait_sol_om
+    type( field_type ), pointer :: n_acc_sol
+    type( field_type ), pointer :: acc_sol_su
+    type( field_type ), pointer :: acc_sol_bc
+    type( field_type ), pointer :: acc_sol_om
+    type( field_type ), pointer :: acc_sol_ss
+    type( field_type ), pointer :: n_cor_sol
+    type( field_type ), pointer :: cor_sol_su
+    type( field_type ), pointer :: cor_sol_bc
+    type( field_type ), pointer :: cor_sol_om
+    type( field_type ), pointer :: cor_sol_ss
+    type( field_type ), pointer :: n_ait_ins
+    type( field_type ), pointer :: ait_ins_bc
+    type( field_type ), pointer :: ait_ins_om
+    type( field_type ), pointer :: n_acc_ins
+    type( field_type ), pointer :: acc_ins_du
+    type( field_type ), pointer :: n_cor_ins
+    type( field_type ), pointer :: cor_ins_du
 
-    type( field_type ), pointer :: tnuc => null()
-    type( field_type ), pointer :: precfrac => null()
-    type( field_type ), pointer :: ls_rain => null()
-    type( field_type ), pointer :: ls_snow => null()
+    type( field_type ), pointer :: tnuc
+    type( field_type ), pointer :: precfrac
+    type( field_type ), pointer :: ls_rain
+    type( field_type ), pointer :: ls_snow
 
-    type( field_type ), pointer :: height_w3 => null()
-    type( field_type ), pointer :: height_wth => null()
+    type( field_type ), pointer :: height_w3
+    type( field_type ), pointer :: height_wth
 
     ! Coarsened fields to be passed to CoMorph kernel
+
+    ! Consider how to handle coarsening of du_conv_w2
+
+    type( field_type ) :: theta_latest_coarse
+    type( field_type ) :: u_latest_coarse
+    type( field_type ) :: du_conv_w2_coarse
     type( field_type ) :: rho_coarse 
     type( field_type ) :: exner_coarse
     type( field_type ) :: theta_coarse
@@ -285,9 +301,9 @@ contains
     type( field_type ) :: u_in_w3_coarse
     type( field_type ) :: v_in_w3_coarse
     type( field_type ) :: w_in_wth_coarse
-    type( field_type ) :: theta_star_coarse
-    type( field_type ) :: u_in_w3_star_coarse
-    type( field_type ) :: v_in_w3_star_coarse
+    !type( field_type ) :: theta_star_coarse
+    !type( field_type ) :: u_in_w3_star_coarse
+    !type( field_type ) :: v_in_w3_star_coarse
 
     type( field_type ) :: zh_coarse
     type( field_type ) :: zh_nonloc_coarse
@@ -331,6 +347,7 @@ contains
     type( field_type ) :: massflux_down_coarse
     type( field_type ) :: cape_diluted_coarse
     type( field_type ) :: pressure_inc_env_coarse
+    type( field_type ) :: conv_ppn_frac_coarse
 
     type( field_type ) :: cf_fro_coarse
     type( field_type ) :: cf_liq_coarse
@@ -464,20 +481,26 @@ contains
     type( field_type ) :: pres_lowest_cv_base_coarse,pres_lowest_cv_top_coarse, lowest_cca_2d_coarse
     type( field_type ) :: massflux_up_half_coarse
 
+    ! These are initialised by copying field properties from u_in_w3 and w_in_wth
+    type( field_type ) :: u_in_w3_latest_coarse, v_in_w3_latest_coarse, 
+    type( field_type ) :: w_in_w3_latest_coarse, dw_conv_coarse
+
+
     type( mesh_type ), pointer  :: conv_mesh
     integer(i_def) :: ncells
+    integer(tik)   :: id
 
     ! Loop variable
     integer( kind=i_def ) :: i_mr
 
     ! Outer variable override
-    integer( kind=i_def ) :: outer_0
+    ! integer( kind=i_def ) :: outer_0
 
     ! Set an override outer loop counter
     ! This forces the comorph kernel to skip outer loop tracer advection
-    outer_0 = 0_i_def
+    ! outer_0 = 0_i_def
 
-    if ( subroutine_timers ) call timer("conv_comorph_alg")
+    !if ( LPROF ) call start_timing( id, 'convection.diag_comorph' )
 
     write(log_scratch_space,*) "conv_mesh_name = ", conv_mesh_name
     call log_event( log_scratch_space, LOG_LEVEL_INFO )
@@ -503,9 +526,9 @@ contains
     call derived_fields%get_field('u_in_w3', u_in_w3)
     call derived_fields%get_field('v_in_w3', v_in_w3)
     call derived_fields%get_field('w_in_wth', w_in_wth)
-    call derived_fields%get_field('theta_star', theta_star)
-    call derived_fields%get_field('u_in_w3_star', u_in_w3_star)
-    call derived_fields%get_field('v_in_w3_star', v_in_w3_star)
+    !call derived_fields%get_field('theta_star', theta_star)
+    !call derived_fields%get_field('u_in_w3_star', u_in_w3_star)
+    !call derived_fields%get_field('v_in_w3_star', v_in_w3_star)
 
     ! Unpack turbulence fields
     call turbulence_fields%get_field('zh', zh)
@@ -553,6 +576,7 @@ contains
     call convection_fields%get_field('cv_base', cv_base)
     call convection_fields%get_field('cv_top', cv_top)
     call convection_fields%get_field('pressure_inc_env', pressure_inc_env)
+    call convection_fields%get_field('conv_ppn_frac',conv_ppn_frac)
 
     ! Unpack cloud fields
     call cloud_fields%get_field('frozen_fraction', cf_fro)
@@ -686,8 +710,8 @@ contains
 
     ncells = conv_mesh%get_last_edge_cell()
     call um_sizes_init(ncells)
-    write(log_scratch_space,*) ", ncells = ", ncells
-    call log_event( log_scratch_space, LOG_LEVEL_INFO )
+    !write(log_scratch_space,*) ", ncells = ", ncells
+    !call log_event( log_scratch_space, LOG_LEVEL_INFO )
 
     ! Initialise the coarse convection fields
     call log_event( 'Starting coarse field initialization', LOG_LEVEL_DEBUG )
@@ -696,6 +720,10 @@ contains
     call init_coarse_field_from(rho_coarse, rho, conv_mesh)
     call init_coarse_field_from(exner_coarse, exner, conv_mesh)
     call init_coarse_field_from(theta_coarse, theta, conv_mesh)
+    call init_coarse_field_from(du_conv_w2_coarse, du_conv_w2, conv_mesh)
+    call init_coarse_field_from(theta_latest_coarse, theta_latest, conv_mesh)
+    call init_coarse_field_from(u_latest_coarse, u_latest, conv_mesh)
+
     ! Mixing ratios - need special handling
     do i_mr=1, nummr
       call init_coarse_field_from(mr_coarse(i_mr), mr(i_mr), conv_mesh)
@@ -710,9 +738,9 @@ contains
     call init_coarse_field_from(u_in_w3_coarse, u_in_w3, conv_mesh)
     call init_coarse_field_from(v_in_w3_coarse, v_in_w3, conv_mesh)
     call init_coarse_field_from(w_in_wth_coarse, w_in_wth, conv_mesh)
-    call init_coarse_field_from(theta_star_coarse, theta_star, conv_mesh)
-    call init_coarse_field_from(u_in_w3_star_coarse, u_in_w3_star, conv_mesh)
-    call init_coarse_field_from(v_in_w3_star_coarse, v_in_w3_star, conv_mesh)
+    !call init_coarse_field_from(theta_star_coarse, theta_star, conv_mesh)
+    !call init_coarse_field_from(u_in_w3_star_coarse, u_in_w3_star, conv_mesh)
+    !call init_coarse_field_from(v_in_w3_star_coarse, v_in_w3_star, conv_mesh)
 
     call init_coarse_field_from(zh_coarse, zh, conv_mesh)
     call init_coarse_field_from(zh_nonloc_coarse, zh_nonloc, conv_mesh)
@@ -756,6 +784,7 @@ contains
     call init_coarse_field_from(massflux_down_coarse, massflux_down, conv_mesh)
     call init_coarse_field_from(cape_diluted_coarse, cape_diluted, conv_mesh)
     call init_coarse_field_from(pressure_inc_env_coarse, pressure_inc_env, conv_mesh)
+    call init_coarse_field_from(conv_ppn_frac_coarse, conv_ppn_frac, conv_mesh)
 
     call init_coarse_field_from(cf_fro_coarse, cf_fro, conv_mesh)
     call init_coarse_field_from(cf_liq_coarse, cf_liq, conv_mesh)
@@ -882,9 +911,8 @@ contains
     call init_coarse_field_from(ls_snow_coarse, ls_snow, conv_mesh)
 
     ! Initialise local coarse fields
-    ! TODO: This needs to be handled seperately because they don't
-    ! have any corresponding fine fields!
   
+    ! Ignore the newly introduced icao height diagnostics for now
     call initialise_diags_for_diagnostic_mode_comorph(conv_mesh,                   &
                                                       lowest_cv_base_coarse,       &
                                                       lowest_cv_top_coarse,        &         
@@ -903,34 +931,39 @@ contains
     ! map_scalar_field works with generic W3/WTH scalar fields; nonconservative
     ! map_rho_intermesh is only for W3 space rho
     call log_event( 'map_rho_intermesh on ordinary rho', LOG_LEVEL_INFO )
-    call map_rho_intermesh(rho_coarse, rho)
+    call map_rho_intermesh(config, rho_coarse, rho)
     call map_scalar_field(exner_coarse, exner)
     call map_scalar_field(theta_coarse, theta)
 
+    call map_scalar_field(theta_latest_coarse, theta_latest)
+    ! Special routine for w2 fields
+    call map_w2_intermesh(u_latest_coarse, u_latest)
+    call map_w2_intermesh(du_conv_w2_coarse, du_conv_w2)
+
     ! Check coarse rho field
-    call print_field_stats_alg(rho_coarse, LOG_LEVEL_INFO, name='rho_coarse after map_rho_intermesh')
+    !call print_field_stats_alg(rho_coarse, LOG_LEVEL_INFO, name='rho_coarse after map_rho_intermesh')
 
     ! mr bundle fields
     call log_event( 'map_mr_bundle_intermesh on mr', LOG_LEVEL_INFO )
-    call map_mr_bundle_intermesh(mr_coarse, mr, rho_coarse, rho)
+    call map_mr_bundle_intermesh(config, mr_coarse, mr, rho_coarse, rho)
     call log_event( 'map_mr_bundle_intermesh on mr_n', LOG_LEVEL_INFO )
-    call map_mr_bundle_intermesh(mr_n_coarse, mr_n, rho_coarse, rho)
+    call map_mr_bundle_intermesh(config, mr_n_coarse, mr_n, rho_coarse, rho)
     ! Other derived fields
     call map_scalar_field(exner_in_wth_coarse, exner_in_wth)
     ! map_rho_intermesh only works with W3 fields, so use physics field
     ! mapping for wth equivalents of rho/wetrho
     call log_event( 'map_rho_intermesh on wet_rho', LOG_LEVEL_INFO )
-    call map_rho_intermesh(wetrho_in_w3_coarse, wetrho_in_w3)
+    call map_rho_intermesh(config, wetrho_in_w3_coarse, wetrho_in_w3)
     call log_event( 'map_physics_scalars for rho and wetrho', LOG_LEVEL_INFO )
-    call map_physics_scalars(rho_in_wth_coarse, rho_coarse)
-    call map_physics_scalars(wetrho_in_wth_coarse, wetrho_in_w3_coarse)
+    call map_physics_scalars(config, rho_in_wth_coarse, rho_coarse)
+    call map_physics_scalars(config, wetrho_in_wth_coarse, wetrho_in_w3_coarse)
     ! u,v,w velocity components
     call map_scalar_field(u_in_w3_coarse, u_in_w3)
     call map_scalar_field(v_in_w3_coarse, v_in_w3)
     call map_scalar_field(w_in_wth_coarse, w_in_wth)
-    call map_scalar_field(theta_star_coarse, theta_star)
-    call map_scalar_field(u_in_w3_star_coarse, u_in_w3_star)
-    call map_scalar_field(v_in_w3_star_coarse, v_in_w3_star)
+    !call map_scalar_field(theta_star_coarse, theta_star)
+    !call map_scalar_field(u_in_w3_star_coarse, u_in_w3_star)
+    !call map_scalar_field(v_in_w3_star_coarse, v_in_w3_star)
     ! Boundary layer fields; these are 2D fields
     call log_event( 'map_scalar_field on 2D BL fields', LOG_LEVEL_INFO )
     call map_scalar_field(zh_coarse, zh)
@@ -981,6 +1014,7 @@ contains
     call map_scalar_field(massflux_down_coarse, massflux_down)
     call map_scalar_field(cape_diluted_coarse, cape_diluted)
     call map_scalar_field(pressure_inc_env_coarse, pressure_inc_env)
+    call map_scalar_field(conv_ppn_frac_coarse, conv_ppn_frac)
     ! Cloud fields
     call map_scalar_field(cf_fro_coarse, cf_fro)
     call map_scalar_field(cf_liq_coarse, cf_liq)
@@ -1104,11 +1138,19 @@ contains
     call map_scalar_field(ls_rain_coarse, ls_rain)
     call map_scalar_field(ls_snow_coarse, ls_snow)
 
+    ! Compute the wind predictors at cell centres
+    call u_in_w3_coarse%copy_field_properties(u_in_w3_latest_coarse)
+    call u_in_w3_coarse%copy_field_properties(v_in_w3_latest_coarse)
+    call u_in_w3_coarse%copy_field_properties(w_in_w3_latest_coarse)
+    call map_physics_winds( config, u_in_w3_latest_coarse, v_in_w3_latest_coarse, &
+                            w_in_w3_latest_coarse, u_latest_coarse )
+    call w_in_w3_latest_coarse%field_final()
+
     ! call the scheme
     call invoke( conv_comorph_kernel_type( outer, rho_coarse, rho_in_wth_coarse,                                        &
                           wetrho_in_w3_coarse, wetrho_in_wth_coarse, exner_coarse, exner_in_wth_coarse,                 &
                           delta, theta_coarse, u_in_w3_coarse, v_in_w3_coarse, w_in_wth_coarse,                         &
-                          theta_star_coarse, u_in_w3_star_coarse, v_in_w3_star_coarse,                                  &
+                          theta_latest_coarse, u_in_w3_latest_coarse, v_in_w3_latest_coarse,                            &
                           height_w3, height_wth,                                                                        &
                           dt_conv_coarse, dmv_conv_coarse, dmcl_conv_coarse,                                            &
                           dms_conv_coarse, du_conv_coarse, dv_conv_coarse,                                              &
@@ -1126,6 +1168,7 @@ contains
                           wvar_coarse, rhokm_bl_coarse, mix_len_bm_coarse, moist_flux_coarse, heat_flux_coarse,         &
                           taux_coarse, tauy_coarse,                                                                     &
                           surf_interp_coarse, ustar_coarse, ls_rain_coarse, ls_snow_coarse,                             &
+                          conv_ppn_frac_coarse,                                                                         &
                           dcfl_conv_coarse, dcff_conv_coarse, dbcf_conv_coarse,                                         &
                           o3p_coarse,                                                                                   &
                           o1d_coarse,                                                                                   &
@@ -1255,7 +1298,10 @@ contains
 
     call um_sizes_init(1_i_def)
 
-    if ( subroutine_timers ) call timer("conv_comorph_alg")
+    ! There is no need to map wind increments back to W2 space
+
+    ! Check what's involved in setting up timers
+    !if ( LPROF ) call stop_timing( id, 'convection.diag_comorph' )
 
     ! Call the diagnostics output routine
     if ( write_diag .and. use_xios_io ) then
@@ -1279,6 +1325,9 @@ contains
                                   conv_rain_3d_coarse,          &
                                   conv_snow_3d_coarse,          &
                                   cca_2d_coarse,                &
+                                  ls_rain_coarse,               & !Dummy call sig for now
+                                  ls_snow_coarse,               & !Dummy call sig for now
+                                  conv_ppn_frac_coarse,         &
                                   lowest_cv_base_coarse,        &
                                   lowest_cv_top_coarse,         &
                                   cv_base_coarse,               &
@@ -1293,8 +1342,7 @@ contains
                                   detrain_up_coarse,            &
                                   detrain_down_coarse,          &
                                   massflux_up_half_coarse,      &
-                                  bl_type_ind_coarse,           &
-                                  precfrac_coarse)
+                                  bl_type_ind_coarse)
     end if
 
   nullify( conv_mesh )
