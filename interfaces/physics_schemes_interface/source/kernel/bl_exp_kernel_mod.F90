@@ -1142,7 +1142,6 @@ contains
     ! Liquid temperature gradient and turbulent length-scale
     ! for bimodal cloud scheme
     if (scheme == scheme_bimodal .or.                                          &
-       ( cv_scheme == cv_scheme_comorph .or. l_diag_comorph )
          (scheme == scheme_pc2 .and.                                           &
           pc2_init_method == pc2_init_method_bimodal ) ) then
       if (bm_ez_opt == bm_ez_opt_entpar) then
