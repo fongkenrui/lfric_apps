@@ -482,7 +482,7 @@ contains
     type( field_type ) :: massflux_up_half_coarse
 
     ! These are initialised by copying field properties from u_in_w3 and w_in_wth
-    type( field_type ) :: u_in_w3_latest_coarse, v_in_w3_latest_coarse, 
+    type( field_type ) :: u_in_w3_latest_coarse, v_in_w3_latest_coarse
     type( field_type ) :: w_in_w3_latest_coarse, dw_conv_coarse
 
 
