@@ -340,7 +340,7 @@ contains
     ! copies of it to the kernel.
     if (diagnostic_mode_conv .and. outer == outer_iterations) then
       call diagnostic_mode_comorph_alg(config,                            &
-                         du_conv_w2, theta_latest, u_latest,              &
+                         du, theta_latest, u_latest,                      &
                          mr, mr_n, rho, exner, theta, derived_fields,     &
                          turbulence_fields, convection_fields,            &
                          cloud_fields, surface_fields, chemistry_fields,  &
