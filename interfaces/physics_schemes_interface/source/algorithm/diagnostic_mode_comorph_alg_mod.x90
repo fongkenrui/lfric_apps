@@ -513,7 +513,7 @@ contains
       return
     end if
     
-    delta => get_delta_at_wtheta(config, conv_mesh%get_id())
+    delta => get_delta_at_wtheta(config, conv_mesh)
 
     write(log_scratch_space,*) "conv_mesh_id = ", conv_mesh%get_id()
     call log_event( log_scratch_space, LOG_LEVEL_INFO )
@@ -705,8 +705,8 @@ contains
     call microphysics_fields%get_field('ls_rain', ls_rain)
     call microphysics_fields%get_field('ls_snow', ls_snow)
 
-    height_wth => get_height_fv(config, conv_mesh%get_id(), Wtheta)
-    height_w3  => get_height_fv(config, conv_mesh%get_id(), W3)
+    height_wth => get_height_fv(config, conv_mesh, Wtheta)
+    height_w3  => get_height_fv(config, conv_mesh, W3)
 
     ncells = conv_mesh%get_last_edge_cell()
     call um_sizes_init(ncells)
