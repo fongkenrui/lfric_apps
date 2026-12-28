@@ -549,11 +549,11 @@ contains
     call conv_ppn_frac_coarse%write_field('convection__conv_ppn_frac_coarse')
 
     ! Convective rain diagnostics
-    call conv_ppn_frac%copy_field_properties(tmp_ppn_diag)
+    call conv_ppn_frac_coarse%copy_field_properties(tmp_ppn_diag)
     ! Convective rain is conv_ppn_frac * ls_X
-    call invoke(X_times_Y(tmp_ppn_diag, conv_ppn_frac_coarse, ls_rain))
+    call invoke(X_times_Y(tmp_ppn_diag, conv_ppn_frac_coarse, ls_rain_coarse))
     call tmp_ppn_diag%write_field('convection__conv_rain_coarse')
-    call invoke(X_times_Y(tmp_ppn_diag, conv_ppn_frac, ls_snow))
+    call invoke(X_times_Y(tmp_ppn_diag, conv_ppn_frac_coarse, ls_snow_coarse))
     call tmp_ppn_diag%write_field('convection__conv_snow_coarse')
     ! For diagnostic-only config, ls_rain/ls_snow should be unmodified
     ! Option; always write ls_rain/ls_snow diagnostics when diag-comorph is
