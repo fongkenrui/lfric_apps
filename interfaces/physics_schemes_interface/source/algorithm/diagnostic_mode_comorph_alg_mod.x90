@@ -502,22 +502,6 @@ contains
 
     !if ( LPROF ) call start_timing( id, 'convection.diag_comorph' )
 
-    write(log_scratch_space,*) "conv_mesh_name = ", conv_mesh_name
-    call log_event( log_scratch_space, LOG_LEVEL_INFO )
-    ! Get the convection grid mesh
-    conv_mesh => mesh_collection%get_mesh( conv_mesh_name )
-    
-    ! Validate that mesh retrieval succeeded
-    if ( .not. associated(conv_mesh) ) then
-      call log_event( 'ERROR: conv_mesh not found in mesh_collection', LOG_LEVEL_ERROR )
-      return
-    end if
-    
-    delta => get_delta_at_wtheta(config, conv_mesh)
-
-    write(log_scratch_space,*) "conv_mesh_id = ", conv_mesh%get_id()
-    call log_event( log_scratch_space, LOG_LEVEL_INFO )
-
     ! Unpack derived fields
     call derived_fields%get_field('exner_in_wth', exner_in_wth)
     call derived_fields%get_field('wetrho_in_wth', wetrho_in_wth)
@@ -704,6 +688,22 @@ contains
     call microphysics_fields%get_field('precfrac', precfrac)
     call microphysics_fields%get_field('ls_rain', ls_rain)
     call microphysics_fields%get_field('ls_snow', ls_snow)
+
+    write(log_scratch_space,*) "conv_mesh_name = ", conv_mesh_name
+    call log_event( log_scratch_space, LOG_LEVEL_INFO )
+    ! Get the convection grid mesh
+    conv_mesh => mesh_collection%get_mesh( conv_mesh_name )
+    
+    ! Validate that mesh retrieval succeeded
+    if ( .not. associated(conv_mesh) ) then
+      call log_event( 'ERROR: conv_mesh not found in mesh_collection', LOG_LEVEL_ERROR )
+      return
+    end if
+    
+    delta => get_delta_at_wtheta(config, conv_mesh)
+
+    write(log_scratch_space,*) "conv_mesh_id = ", conv_mesh%get_id()
+    call log_event( log_scratch_space, LOG_LEVEL_INFO )
 
     height_wth => get_height_fv(config, conv_mesh, Wtheta)
     height_w3  => get_height_fv(config, conv_mesh, W3)
